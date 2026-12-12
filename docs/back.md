@@ -96,6 +96,13 @@ Unidade ──< Sala ──< SalaHorario >── Horario ── Agenda >── P
   usuário. Detalhe por médico com exportação CSV.
 - Atendimento lançado depois que seu mês já foi fechado entra no próximo
   mês ainda não fechado do médico, marcado como "fora do prazo".
+- **Dashboard executivo (`/dashboard/`, só admin)**: tiles do mês (total, em
+  aberto, fechado a pagar, pago, com % do total e variação sobre o mês
+  anterior), evolução de 6 meses antes a 3 depois (barras empilhadas por
+  status + linha do previsto; clicar numa barra abre o mês), quebra por
+  unidade e por prazo e ranking dos 10 maiores médicos. Usa
+  `repasse.itens_com_status` + `repasse.agregar`, a mesma base da tela de
+  Repasse. Gráficos com Chart.js em `static/agendas/js/dashboard.js`.
 
 ## Telas e fluxo (`agendas/views.py` + templates)
 

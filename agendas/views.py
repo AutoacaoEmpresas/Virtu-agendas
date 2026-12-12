@@ -996,19 +996,14 @@ def _competencia_param(request):
 @cargo_required(Cargo.ADMINISTRADOR)
 def repasse_mes(request):
     competencia = _competencia_param(request)
-    linhas = repasse.resumo_por_medico(competencia)
-    fechamentos = [l["fechamento"] for l in linhas if l["fechamento"]]
-    Status = FechamentoRepasse.Status
+    agregado = repasse.agregar(repasse.itens_com_status(competencia))
     context = {
         "em_area_repasse": True,
         "competencia": competencia,
         "anterior": somar_meses(competencia, -1),
         "proximo": somar_meses(competencia, 1),
-        "linhas": linhas,
-        "total": sum((l["total"] for l in linhas), Decimal(0)),
-        "total_aberto": sum((l["em_aberto"] for l in linhas), Decimal(0)),
-        "total_fechado": sum((f.valor_total for f in fechamentos if f.status == Status.FECHADO), Decimal(0)),
-        "total_pago": sum((f.valor_total for f in fechamentos if f.status == Status.PAGO), Decimal(0)),
+        "linhas": sorted(agregado["ranking"], key=lambda l: l["medico"].nome),
+        "totais": agregado["totais"],
         "pendencias": repasse.pendencias(competencia),
         "previsoes": [
             {"competencia": mes, "total": repasse.previsao(mes)}
@@ -1016,6 +1011,81 @@ def repasse_mes(request):
         ],
     }
     return render(request, "agendas/repasse.html", context)
+
+
+MESES_ABREV = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"]
+
+
+def _variacao(atual, anterior):
+    """Variação percentual em relação ao mês anterior (None se o anterior for zero)."""
+    if not anterior:
+        return None
+    return (atual - anterior) / anterior * 100
+
+
+@cargo_required(Cargo.ADMINISTRADOR)
+def dashboard_repasse(request):
+    competencia = _competencia_param(request)
+    agregado = repasse.agregar(repasse.itens_com_status(competencia))
+    totais = agregado["totais"]
+
+    # Evolução: 6 meses antes até 3 depois do mês escolhido.
+    serie = []
+    for mes in (somar_meses(competencia, i) for i in range(-6, 4)):
+        valores = totais if mes == competencia else repasse.agregar(repasse.itens_com_status(mes))["totais"]
+        serie.append(
+            {
+                "mes": f"{mes:%Y-%m}",
+                "rotulo": f"{MESES_ABREV[mes.month - 1]}/{mes:%y}",
+                "selecionado": mes == competencia,
+                "previsto": float(repasse.previsao(mes)),
+                **{chave: float(valor) for chave, valor in valores.items()},
+            }
+        )
+    anterior = next(p for p in serie if p["mes"] == f"{somar_meses(competencia, -1):%Y-%m}")
+
+    kpis = []
+    for chave, rotulo in [("total", "Total do mês"), ("aberto", "Em aberto"),
+                          ("fechado", "Fechado, a pagar"), ("pago", "Pago")]:
+        kpis.append(
+            {
+                "chave": chave,
+                "rotulo": rotulo,
+                "valor": totais[chave],
+                "percentual": totais[chave] / totais["total"] * 100 if chave != "total" and totais["total"] else None,
+                "variacao": _variacao(float(totais[chave]), anterior[chave]),
+            }
+        )
+
+    ranking = agregado["ranking"][:10]
+    maior = ranking[0]["total"] if ranking else 0
+    for linha in ranking:
+        linha["largura"] = {s: float(linha[s] / maior * 100) if maior else 0 for s in repasse.STATUS}
+
+    rotulos_prazo = dict(Procedimento.PRAZO_REPASSE_CHOICES)
+    context = {
+        "em_area_dashboard": True,
+        "competencia": competencia,
+        "anterior": somar_meses(competencia, -1),
+        "proximo": somar_meses(competencia, 1),
+        "kpis": kpis,
+        "ranking": ranking,
+        "total_medicos": len(agregado["ranking"]),
+        "unidades": agregado["por_unidade"],
+        "prazos": [dict(p, rotulo=rotulos_prazo.get(p["prazo"], f"{p['prazo']} meses")) for p in agregado["por_prazo"]],
+        "serie": serie,
+        "graficos": {
+            "serie": serie,
+            "unidades": [
+                {"rotulo": u["nome"], **{s: float(u[s]) for s in repasse.STATUS}} for u in agregado["por_unidade"]
+            ],
+            "prazos": [
+                {"rotulo": rotulos_prazo.get(p["prazo"], f"{p['prazo']} meses"), **{s: float(p[s]) for s in repasse.STATUS}}
+                for p in agregado["por_prazo"]
+            ],
+        },
+    }
+    return render(request, "agendas/dashboard.html", context)
 
 
 def _itens_detalhe(medico, competencia):

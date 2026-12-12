@@ -138,50 +138,71 @@ def previsao(competencia):
     return total
 
 
-def resumo_por_medico(competencia):
-    """Uma linha por médico com valores em aberto (calculados) e/ou fechados (congelados)."""
+STATUS_ABERTO = "aberto"
+STATUS = [STATUS_ABERTO, FechamentoRepasse.Status.FECHADO, FechamentoRepasse.Status.PAGO]
+
+
+def itens_com_status(competencia):
+    """Todos os itens de `competencia` com seu status: aberto (calculado), fechado ou pago (congelados)."""
+    itens = [dict(item, status=STATUS_ABERTO, fechamento=None) for item in itens_do_mes(competencia)]
+    fechamentos = (
+        FechamentoRepasse.objects.select_related("medico__conta_bancaria")
+        .prefetch_related("itens")
+        .filter(competencia=competencia)
+    )
+    for fechamento in fechamentos:
+        for item in fechamento.itens.all():
+            itens.append(
+                {
+                    "medico": fechamento.medico,
+                    "unidade": item.unidade_nome or "-",
+                    "prazo": item.prazo_repasse_meses,
+                    "valor": item.valor,
+                    "fora_do_prazo": False,
+                    "status": fechamento.status,
+                    "fechamento": fechamento,
+                }
+            )
+    return itens
+
+
+def _valores():
+    return {"total": Decimal(0), **{status: Decimal(0) for status in STATUS}}
+
+
+def agregar(itens):
+    """Totais por status (geral, por unidade, por prazo e por médico) de uma lista de itens_com_status."""
+    totais = _valores()
+    por_unidade = defaultdict(_valores)
+    por_prazo = {prazo: _valores() for prazo in PRAZOS}
     medicos = {}
 
-    def linha_medico(medico):
-        return medicos.setdefault(
+    for item in itens:
+        medico = item["medico"]
+        linha = medicos.setdefault(
             medico.id,
-            {
-                "medico": medico,
-                "prazo_1": Decimal(0),
-                "prazo_3": Decimal(0),
-                "em_aberto": Decimal(0),
-                "qtd_itens": 0,
-                "fora_do_prazo": 0,
-                "fechamento": None,
-            },
+            {"medico": medico, "fechamento": None, "fora_do_prazo": 0, "prazo_1": Decimal(0), "prazo_3": Decimal(0),
+             **_valores()},
         )
-
-    for item in itens_do_mes(competencia):
-        linha = linha_medico(item["medico"])
-        linha[f"prazo_{item['prazo']}"] += item["valor"]
-        linha["em_aberto"] += item["valor"]
-        linha["qtd_itens"] += 1
+        valor = item["valor"]
+        for grupo in (totais, por_unidade[item["unidade"]], por_prazo.setdefault(item["prazo"], _valores()), linha):
+            grupo["total"] += valor
+            grupo[item["status"]] += valor
+        linha[f"prazo_{item['prazo']}"] = linha.get(f"prazo_{item['prazo']}", Decimal(0)) + valor
         linha["fora_do_prazo"] += item["fora_do_prazo"]
+        linha["fechamento"] = linha["fechamento"] or item["fechamento"]
 
-    fechamentos = FechamentoRepasse.objects.select_related("medico__conta_bancaria").filter(competencia=competencia)
-    for fechamento in fechamentos:
-        linha = linha_medico(fechamento.medico)
-        linha["fechamento"] = fechamento
-        for prazo, valor in _totais_por_prazo(fechamento).items():
-            linha[f"prazo_{prazo}"] += valor
-
-    for linha in medicos.values():
-        fechado = linha["fechamento"].valor_total if linha["fechamento"] else Decimal(0)
-        linha["total"] = linha["em_aberto"] + fechado
-
-    return sorted(medicos.values(), key=lambda l: l["medico"].nome)
+    return {
+        "totais": totais,
+        "por_unidade": [dict(valores, nome=nome) for nome, valores in sorted(por_unidade.items())],
+        "por_prazo": [dict(valores, prazo=prazo) for prazo, valores in sorted(por_prazo.items())],
+        "ranking": sorted(medicos.values(), key=lambda l: (-l["total"], l["medico"].nome)),
+    }
 
 
-def _totais_por_prazo(fechamento):
-    totais = defaultdict(Decimal)
-    for item in fechamento.itens.all():
-        totais[item.prazo_repasse_meses] += item.valor
-    return totais
+def resumo_por_medico(competencia):
+    """Uma linha por médico com valores em aberto (calculados) e/ou fechados (congelados)."""
+    return sorted(agregar(itens_com_status(competencia))["ranking"], key=lambda l: l["medico"].nome)
 
 
 @transaction.atomic

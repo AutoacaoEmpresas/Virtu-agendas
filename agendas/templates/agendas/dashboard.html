@@ -1,0 +1,190 @@
+{% extends "agendas/base.html" %}
+{% load static %}
+
+{% block title %}Dashboard · Virtù{% endblock %}
+
+{% block sidebar_conteudo %}
+<div class="px-2 small">
+    <h6 class="sidebar-title">Dashboard executivo</h6>
+    <p class="text-muted">
+        Repasse médico do mês de pagamento escolhido.
+    </p>
+    <ul class="list-unstyled dash-legenda-lateral">
+        <li><span class="dash-swatch dash-aberto"></span><strong>Em aberto:</strong> calculado a partir das agendas realizadas, ainda não fechado.</li>
+        <li><span class="dash-swatch dash-fechado"></span><strong>Fechado:</strong> valores congelados, aguardando pagamento.</li>
+        <li><span class="dash-swatch dash-pago"></span><strong>Pago:</strong> repasse já pago ao médico.</li>
+    </ul>
+    <p class="text-muted">A linha tracejada "Previsto" inclui as agendas ainda não realizadas, contando os pacientes esperados.</p>
+    <a href="{% url 'agendas:repasse' %}?mes={{ competencia|date:'Y-m' }}" class="btn btn-sm btn-outline-light w-100">Ir para o repasse do mês</a>
+</div>
+{% endblock %}
+
+{% block topbar %}
+<div class="d-flex justify-content-between align-items-center w-100 gap-3 flex-wrap">
+    <div class="d-flex align-items-center gap-2">
+        <a class="btn btn-sm btn-nav" href="?mes={{ anterior|date:'Y-m' }}" aria-label="Mês anterior">&laquo;</a>
+        <h4 class="mb-0">Dashboard · {{ competencia|date:"F/Y" }}</h4>
+        <a class="btn btn-sm btn-nav" href="?mes={{ proximo|date:'Y-m' }}" aria-label="Próximo mês">&raquo;</a>
+    </div>
+    <form method="get" class="d-flex gap-2 align-items-center">
+        <input type="month" name="mes" value="{{ competencia|date:'Y-m' }}" class="form-control form-control-sm" onchange="this.form.submit()">
+        <a class="btn btn-sm btn-outline-secondary text-nowrap" href="{% url 'agendas:dashboard' %}">Mês seguinte</a>
+    </form>
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="dash">
+    <section class="dash-kpis" aria-label="Indicadores do mês">
+        {% for kpi in kpis %}
+        <div class="dash-kpi">
+            <div class="dash-kpi-rotulo">
+                {% if kpi.chave != "total" %}<span class="dash-swatch dash-{{ kpi.chave }}"></span>{% endif %}
+                {{ kpi.rotulo }}
+            </div>
+            <div class="dash-kpi-valor">R$ {{ kpi.valor|floatformat:"2g" }}</div>
+            <div class="dash-kpi-rodape">
+                {% if kpi.percentual is not None %}<span>{{ kpi.percentual|floatformat:0 }}% do total</span>{% endif %}
+                {% if kpi.variacao is not None %}
+                <span title="Variação em relação a {{ anterior|date:'F/Y' }}">
+                    {% if kpi.variacao >= 0 %}&#9650; +{% else %}&#9660; {% endif %}{{ kpi.variacao|floatformat:0 }}% vs. mês anterior
+                </span>
+                {% else %}
+                <span>sem base no mês anterior</span>
+                {% endif %}
+            </div>
+        </div>
+        {% endfor %}
+    </section>
+
+    <section class="dash-painel">
+        <div class="dash-painel-cabecalho">
+            <h6 class="mb-0">Evolução mês a mês</h6>
+            <div class="dash-legenda" aria-hidden="true">
+                <span><span class="dash-swatch dash-aberto"></span>Em aberto</span>
+                <span><span class="dash-swatch dash-fechado"></span>Fechado</span>
+                <span><span class="dash-swatch dash-pago"></span>Pago</span>
+                <span><span class="dash-swatch-linha"></span>Previsto</span>
+            </div>
+        </div>
+        <div class="dash-grafico dash-grafico-alto">
+            <canvas id="grafico-evolucao" role="img" aria-label="Barras empilhadas por status do repasse em cada mês, com a linha do previsto"></canvas>
+        </div>
+        <p class="text-muted small mb-1">Clique em uma barra para abrir aquele mês.</p>
+        <details>
+            <summary class="small">Ver tabela</summary>
+            <div class="table-responsive">
+            <table class="table table-sm small mb-0 mt-2 dash-tabela">
+                <thead>
+                    <tr><th>Mês</th><th class="text-end">Em aberto</th><th class="text-end">Fechado</th><th class="text-end">Pago</th><th class="text-end">Total</th><th class="text-end">Previsto</th></tr>
+                </thead>
+                <tbody>
+                    {% for p in serie %}
+                    <tr {% if p.selecionado %}class="fw-semibold"{% endif %}>
+                        <td><a href="?mes={{ p.mes }}">{{ p.rotulo }}</a></td>
+                        <td class="text-end">{{ p.aberto|floatformat:"2g" }}</td>
+                        <td class="text-end">{{ p.fechado|floatformat:"2g" }}</td>
+                        <td class="text-end">{{ p.pago|floatformat:"2g" }}</td>
+                        <td class="text-end">{{ p.total|floatformat:"2g" }}</td>
+                        <td class="text-end">{{ p.previsto|floatformat:"2g" }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            </div>
+        </details>
+    </section>
+
+    <div class="dash-grid">
+        <section class="dash-painel">
+            <div class="dash-painel-cabecalho"><h6 class="mb-0">Por unidade</h6></div>
+            {% if unidades %}
+            <div class="dash-grafico" style="height: 200px;">
+                <canvas id="grafico-unidades" role="img" aria-label="Repasse por unidade, empilhado por status"></canvas>
+            </div>
+            <table class="table table-sm small mb-0 dash-tabela">
+                <thead><tr><th>Unidade</th><th class="text-end">Em aberto</th><th class="text-end">Fechado</th><th class="text-end">Pago</th><th class="text-end">Total</th></tr></thead>
+                <tbody>
+                    {% for u in unidades %}
+                    <tr>
+                        <td>{{ u.nome }}</td>
+                        <td class="text-end">{{ u.aberto|floatformat:"2g" }}</td>
+                        <td class="text-end">{{ u.fechado|floatformat:"2g" }}</td>
+                        <td class="text-end">{{ u.pago|floatformat:"2g" }}</td>
+                        <td class="text-end fw-semibold">{{ u.total|floatformat:"2g" }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+            {% else %}
+            <p class="text-muted small mb-0">Sem repasse neste mês.</p>
+            {% endif %}
+        </section>
+
+        <section class="dash-painel">
+            <div class="dash-painel-cabecalho"><h6 class="mb-0">Por prazo de pagamento</h6></div>
+            <div class="dash-grafico" style="height: 160px;">
+                <canvas id="grafico-prazos" role="img" aria-label="Repasse por prazo de pagamento, empilhado por status"></canvas>
+            </div>
+            <table class="table table-sm small mb-0 dash-tabela">
+                <thead><tr><th>Prazo</th><th class="text-end">Em aberto</th><th class="text-end">Fechado</th><th class="text-end">Pago</th><th class="text-end">Total</th></tr></thead>
+                <tbody>
+                    {% for p in prazos %}
+                    <tr>
+                        <td>{{ p.rotulo }}</td>
+                        <td class="text-end">{{ p.aberto|floatformat:"2g" }}</td>
+                        <td class="text-end">{{ p.fechado|floatformat:"2g" }}</td>
+                        <td class="text-end">{{ p.pago|floatformat:"2g" }}</td>
+                        <td class="text-end fw-semibold">{{ p.total|floatformat:"2g" }}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </section>
+    </div>
+
+    <section class="dash-painel">
+        <div class="dash-painel-cabecalho">
+            <h6 class="mb-0">Ranking de médicos</h6>
+            <span class="text-muted small">{% if total_medicos > 10 %}10 maiores de {{ total_medicos }} médicos{% else %}{{ total_medicos }} médico{{ total_medicos|pluralize }}{% endif %}</span>
+        </div>
+        <div class="table-responsive">
+        <table class="table table-sm align-middle mb-0 dash-tabela">
+            <thead>
+                <tr><th style="width:40px;">#</th><th>Médico</th><th style="width:40%;">Composição</th><th class="text-end">Total</th><th>Status</th></tr>
+            </thead>
+            <tbody>
+                {% for linha in ranking %}
+                <tr>
+                    <td class="text-muted">{{ forloop.counter }}</td>
+                    <td><a href="{% url 'agendas:repasse_detalhe' linha.medico.id %}?mes={{ competencia|date:'Y-m' }}">{{ linha.medico.nome }}</a></td>
+                    <td>
+                        <div class="dash-barra" title="Em aberto R$ {{ linha.aberto|floatformat:'2g' }} · Fechado R$ {{ linha.fechado|floatformat:'2g' }} · Pago R$ {{ linha.pago|floatformat:'2g' }}">
+                            {% if linha.largura.aberto %}<span class="dash-aberto" style="width: {{ linha.largura.aberto|stringformat:'.2f' }}%;"></span>{% endif %}
+                            {% if linha.largura.fechado %}<span class="dash-fechado" style="width: {{ linha.largura.fechado|stringformat:'.2f' }}%;"></span>{% endif %}
+                            {% if linha.largura.pago %}<span class="dash-pago" style="width: {{ linha.largura.pago|stringformat:'.2f' }}%;"></span>{% endif %}
+                        </div>
+                    </td>
+                    <td class="text-end fw-semibold text-nowrap">R$ {{ linha.total|floatformat:"2g" }}</td>
+                    <td>
+                        {% if not linha.fechamento %}<span class="badge text-bg-secondary">Em aberto</span>
+                        {% elif linha.fechamento.status == "pago" %}<span class="badge text-bg-success">Pago</span>
+                        {% else %}<span class="badge text-bg-primary">Fechado</span>{% endif %}
+                    </td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="5" class="text-muted text-center py-4">Sem repasse neste mês.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        </div>
+    </section>
+</div>
+
+{{ graficos|json_script:"dados-dashboard" }}
+{% endblock %}
+
+{% block scripts %}
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="{% static 'agendas/js/dashboard.js' %}"></script>
+{% endblock %}

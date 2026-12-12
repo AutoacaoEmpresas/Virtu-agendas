@@ -26,6 +26,7 @@ urlpatterns = [
     path("cadastros/concierges/novo/", views.concierge_form, name="concierge_novo"),
     path("cadastros/concierges/<int:usuario_id>/editar/", views.concierge_form, name="concierge_editar"),
     path("cadastros/concierges/<int:usuario_id>/excluir/", views.concierge_excluir, name="concierge_excluir"),
+    path("dashboard/", views.dashboard_repasse, name="dashboard"),
     path("repasse/", views.repasse_mes, name="repasse"),
     path("repasse/medico/<int:medico_id>/", views.repasse_detalhe, name="repasse_detalhe"),
     path("repasse/medico/<int:medico_id>/acao/", views.repasse_acao, name="repasse_acao"),

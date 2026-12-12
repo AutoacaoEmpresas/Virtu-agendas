@@ -194,3 +194,57 @@ class TelasTests(RepasseTestCase):
         concierge = Usuario.objects.create_user("c", password="x", cargo=Usuario.Cargo.CONCIERGE)
         self.client.force_login(concierge)
         self.assertEqual(self.client.get(reverse("agendas:repasse")).status_code, 403)
+
+
+class AgregacaoTests(RepasseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.unidade_2 = Unidade.objects.create(nome="Unidade 2")
+        self.terceiro = Medico.objects.create(nome="Dr. Caio", especialidade="-")
+        self._agenda(datetime.date(2026, 10, 15), [(self.consulta, 3)])  # Ana: 300 (prazo 1)
+        self._agenda(datetime.date(2026, 8, 10), [(self.cirurgia, 1)], medico=self.outro_medico)  # Bruno: 1000 (prazo 3)
+        agenda = self._agenda(datetime.date(2026, 10, 20), [(self.consulta, 2)], medico=self.terceiro)  # Caio: 200
+        agenda.horario.salas.set([Sala.objects.create(nome="Sala 2", especialidade="-", unidade=self.unidade_2)])
+
+        repasse.fechar(self.medico, NOV, self.admin)
+        repasse.marcar_pago(repasse.fechar(self.outro_medico, NOV, self.admin), self.admin)
+
+    def test_totais_por_status(self):
+        agregado = repasse.agregar(repasse.itens_com_status(NOV))
+        totais = agregado["totais"]
+        self.assertEqual(totais["fechado"], Decimal("300.00"))
+        self.assertEqual(totais["pago"], Decimal("1000.00"))
+        self.assertEqual(totais["aberto"], Decimal("200.00"))
+        self.assertEqual(totais["total"], Decimal("1500.00"))
+        self.assertEqual(totais["total"], sum(l["total"] for l in repasse.resumo_por_medico(NOV)))
+
+    def test_quebras_por_unidade_prazo_e_ranking(self):
+        agregado = repasse.agregar(repasse.itens_com_status(NOV))
+        unidades = {u["nome"]: u for u in agregado["por_unidade"]}
+        self.assertEqual(unidades["Unidade"]["total"], Decimal("1300.00"))
+        self.assertEqual(unidades["Unidade 2"]["aberto"], Decimal("200.00"))
+        prazos = {p["prazo"]: p for p in agregado["por_prazo"]}
+        self.assertEqual(prazos[1]["total"], Decimal("500.00"))
+        self.assertEqual(prazos[3]["pago"], Decimal("1000.00"))
+        self.assertEqual([l["medico"] for l in agregado["ranking"]], [self.outro_medico, self.medico, self.terceiro])
+
+
+@override_settings(STORAGES={
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+})
+class DashboardTests(RepasseTestCase):
+    def test_dashboard(self):
+        self._agenda(datetime.date(2026, 10, 15), [(self.consulta, 3)])
+        repasse.fechar(self.medico, NOV, self.admin)
+        self.client.force_login(self.admin)
+        resposta = self.client.get(reverse("agendas:dashboard"), {"mes": "2026-11"})
+        self.assertEqual(resposta.status_code, 200)
+        self.assertContains(resposta, "Fechado, a pagar")
+        self.assertContains(resposta, "300,00")
+        self.assertContains(resposta, 'id="dados-dashboard"')
+
+    def test_somente_admin(self):
+        concierge = Usuario.objects.create_user("c", password="x", cargo=Usuario.Cargo.CONCIERGE)
+        self.client.force_login(concierge)
+        self.assertEqual(self.client.get(reverse("agendas:dashboard")).status_code, 403)
